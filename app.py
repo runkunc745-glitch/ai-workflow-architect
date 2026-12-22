@@ -2,12 +2,14 @@ import os
 import re
 from io import BytesIO
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, Field
@@ -38,30 +40,61 @@ class ExcelExportRequest(BaseModel):
     content: str = Field(min_length=1, max_length=200000)
     filename: str = Field(default="AI_Workflow_Architect_Result", max_length=80)
 
-def extract_markdown_tables(content: str) -> list[tuple[list[str], list[list[str]]]]:
+def split_markdown(content: str) -> tuple[list[tuple[list[str], list[list[str]]]], list[str]]:
+    """Return the Markdown tables, and the text lines with a placeholder where each table was."""
+    def cells(row: str) -> list[str]:
+        row = re.sub(r"^\||(?<!\\)\|$", "", row.strip())
+        return [part.strip().replace("\\|", "|") for part in re.split(r"(?<!\\)\|", row)]
+
     lines = content.splitlines()
-    tables = []
+    tables, text = [], []
     i = 0
-    while i < len(lines) - 1:
+    while i < len(lines):
         line = lines[i].strip()
-        next_line = lines[i + 1].strip()
-        if "|" not in line or not re.fullmatch(r"\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?", next_line):
+        next_line = lines[i + 1].strip() if i + 1 < len(lines) else ""
+        if "|" not in line or not re.fullmatch(r"(?=.*\|)\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?", next_line):
+            text.append(lines[i])
             i += 1
             continue
-        def cells(row: str) -> list[str]:
-            row = row.strip().strip("|")
-            return [part.strip().replace("\\|", "|") for part in row.split("|")]
         headers = cells(line)
         rows = []
         i += 2
         while i < len(lines) and "|" in lines[i]:
-            values = cells(lines[i])
-            if len(values) == len(headers):
-                rows.append(values)
+            rows.append(cells(lines[i]))
             i += 1
-        if headers:
-            tables.append((headers, rows))
-    return tables
+        # Keep uneven rows: pad short ones and widen the header for long ones.
+        width = max(len(row) for row in [headers, *rows])
+        tables.append(([*headers, *[""] * (width - len(headers))], [[*row, *[""] * (width - len(row))] for row in rows]))
+        text.append(f"（表格见工作表“结果{len(tables)}”）")
+    return tables, text
+
+def plain_text(value: str) -> str:
+    value = ILLEGAL_CHARACTERS_RE.sub("", value)
+    value = re.sub(r"<br\s*/?>", "\n", value)
+    return re.sub(r"\*\*(.+?)\*\*", r"\1", value)
+
+def write_row(sheet, values: list[str]) -> None:
+    sheet.append([plain_text(value) for value in values])
+    for cell in sheet[sheet.max_row]:
+        # Model output is data: a leading "=" must never become a live formula.
+        if cell.data_type == "f":
+            cell.data_type = "s"
+
+def add_text_sheet(workbook: Workbook, lines: list[str]) -> None:
+    sheet = workbook.create_sheet(title="全文")
+    sheet.column_dimensions["A"].width = 110
+    for line in lines:
+        if not line.strip() or re.fullmatch(r"\s*-{3,}\s*", line):
+            continue
+        heading = re.match(r"\s*#{1,6}\s+(.*)", line)
+        value = heading.group(1) if heading else re.sub(r"^\s*>\s?", "", line)
+        # Excel cells hold at most 32767 characters.
+        for start in range(0, len(value), 32000):
+            write_row(sheet, [value[start:start + 32000]])
+            cell = sheet.cell(sheet.max_row, 1)
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+            if heading:
+                cell.font = Font(bold=True, size=13)
 
 @app.get("/")
 async def home():
@@ -128,18 +161,18 @@ async def chat(body: ChatRequest, request: Request):
 
 @app.post("/api/export/excel")
 async def export_excel(body: ExcelExportRequest):
-    tables = extract_markdown_tables(body.content)
-    if not tables:
-        raise HTTPException(status_code=422, detail="这段回答没有可导出的 Markdown 表格。请让 AI 先用表格整理结果，再导出。")
+    tables, text_lines = split_markdown(body.content)
+    if not body.content.strip():
+        raise HTTPException(status_code=422, detail="没有可导出的内容。")
 
     workbook = Workbook()
     workbook.remove(workbook.active)
     for index, (headers, rows) in enumerate(tables, start=1):
         title = f"结果{index}"
         sheet = workbook.create_sheet(title=title[:31])
-        sheet.append(headers)
+        write_row(sheet, headers)
         for row in rows:
-            sheet.append(row)
+            write_row(sheet, row)
         sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions
         for cell in sheet[1]:
@@ -153,6 +186,8 @@ async def export_excel(body: ExcelExportRequest):
             for cell in row:
                 cell.alignment = Alignment(vertical="top", wrap_text=True)
 
+    add_text_sheet(workbook, text_lines)
+
     output = BytesIO()
     workbook.save(output)
     output.seek(0)
@@ -160,7 +195,8 @@ async def export_excel(body: ExcelExportRequest):
     return StreamingResponse(
         output,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{filename}.xlsx"; filename*=UTF-8\'\'{filename}.xlsx'}
+        # HTTP headers are latin-1 only, so non-ASCII names go in filename* percent-encoded.
+        headers={"Content-Disposition": f'attachment; filename="AI_Result.xlsx"; filename*=UTF-8\'\'{quote(filename)}.xlsx'}
     )
 
 @app.get("/api/dify/connection")
