@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "竞品与1688采购价采集",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "填产品名和竞品链接，自动收集亚马逊、沃尔玛竞品与 1688 采购价、重量、尺寸。",
   "permissions": ["scripting", "tabs"],
   "host_permissions": [

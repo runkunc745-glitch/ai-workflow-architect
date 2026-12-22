@@ -100,6 +100,7 @@ function addRow(row) {
   }
   $("rows").append(tr);
   $("export").disabled = false;
+  $("copy").disabled = false;
 }
 
 async function collect(platform, url, source) {
@@ -160,6 +161,7 @@ $("form").addEventListener("submit", async (event) => {
   $("rows").replaceChildren();
   $("start").disabled = true;
   $("export").disabled = true;
+  $("copy").disabled = true;
   $("stop").disabled = false;
   try {
     await run();
@@ -185,4 +187,28 @@ $("export").addEventListener("click", () => {
   const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `${$("nameZh").value.trim() || "采集结果"}.csv` });
   a.click();
   URL.revokeObjectURL(a.href);
+});
+
+// Plain text for the Dify workflow's "插件采集数据" input; rows that failed to load carry no data.
+const FIELDS = [["title", "标题"], ["url", "链接"], ["price", "价格"], ["rating", "评分"], ["reviews", "评论数"], ["weight", "重量"], ["dimensions", "尺寸"], ["note", "备注"]];
+const LIMIT = 30000; // the workflow input's maximum length
+
+$("copy").addEventListener("click", async () => {
+  const lines = results
+    .filter((r) => r.price)
+    .map((r) => `- [${r.platform}] ` + FIELDS.filter(([k]) => r[k]).map(([k, label]) => `${label}：${r[k]}`).join(" | "));
+  let text = "";
+  let kept = 0;
+  for (const line of lines) {
+    if (text.length + line.length + 1 > LIMIT) break;
+    text += line + "\n";
+    kept++;
+  }
+  if (!kept) return void ($("status").textContent = "没有可复制的数据。");
+  try {
+    await navigator.clipboard.writeText(text);
+    $("status").textContent = `已复制 ${kept} 条，粘贴到工作流的“插件采集数据”。${kept < lines.length ? `超出长度上限，少了 ${lines.length - kept} 条。` : ""}`;
+  } catch (error) {
+    $("status").textContent = `复制失败：${error.message}`;
+  }
 });
