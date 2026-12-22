@@ -108,7 +108,21 @@ async def chat(body: ChatRequest, request: Request):
             answer = data["choices"][0]["message"]["content"]
             return {"reply": answer, "model": DEEPSEEK_MODEL}
     except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=502, detail="DeepSeek API 请求失败，请检查正式服务中的 API Key、模型名称和额度。") from exc
+        # Surface only the provider's status and sanitized error text; never log or return credentials.
+        provider_message = ""
+        try:
+            payload = exc.response.json()
+            error_obj = payload.get("error", payload)
+            if isinstance(error_obj, dict):
+                provider_message = str(error_obj.get("message", error_obj.get("msg", "")))[:400]
+            else:
+                provider_message = str(error_obj)[:400]
+        except Exception:
+            provider_message = exc.response.text[:400]
+        detail = f"DeepSeek 返回 HTTP {exc.response.status_code}"
+        if provider_message:
+            detail += f"：{provider_message}"
+        raise HTTPException(status_code=502, detail=detail) from exc
     except (httpx.RequestError, KeyError, IndexError, ValueError) as exc:
         raise HTTPException(status_code=502, detail="模型服务暂时不可用，请稍后重试。") from exc
 
