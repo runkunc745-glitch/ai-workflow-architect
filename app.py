@@ -1,21 +1,24 @@
 import os
-import secrets
+import re
+from io import BytesIO
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, Field
 
-APP_SECRET = os.getenv("APP_SECRET", "")
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
 DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
 DIFY_BASE_URL = os.getenv("DIFY_BASE_URL", "https://cloud.dify.ai").rstrip("/")
 DIFY_TOKEN = os.getenv("DIFY_PERSONAL_ACCESS_TOKEN", "")
 
-app = FastAPI(title="AI Workflow Architect", version="0.1.0")
+app = FastAPI(title="AI Workflow Architect", version="0.2.0")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 SYSTEM_PROMPT = """你是 AI Workflow Architect，专门帮助用户用自然语言检查、设计和管理 Dify Cloud 工作流。
@@ -25,10 +28,40 @@ SYSTEM_PROMPT = """你是 AI Workflow Architect，专门帮助用户用自然语
 3. 生产发布、覆盖、删除等重要操作必须先展示变更摘要并获得用户明确确认。
 4. 绝不要求用户把 API Key 或 Personal Access Token 发在聊天里。
 5. 当 Dify 管理连接尚未验证时，说明当前可做规划和模型对话，不能执行真实工作流写操作。
+6. 当结果适合表格展示时，优先输出标准 Markdown 表格，方便用户导出 Excel。
 用简洁中文回答，尽量减少用户需要操作的步骤。"""
 
 class ChatRequest(BaseModel):
     messages: list[dict[str, Any]] = Field(default_factory=list)
+
+class ExcelExportRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=200000)
+    filename: str = Field(default="AI_Workflow_Architect_Result", max_length=80)
+
+def extract_markdown_tables(content: str) -> list[tuple[list[str], list[list[str]]]]:
+    lines = content.splitlines()
+    tables = []
+    i = 0
+    while i < len(lines) - 1:
+        line = lines[i].strip()
+        next_line = lines[i + 1].strip()
+        if "|" not in line or not re.fullmatch(r"\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?", next_line):
+            i += 1
+            continue
+        def cells(row: str) -> list[str]:
+            row = row.strip().strip("|")
+            return [part.strip().replace("\\|", "|") for part in row.split("|")]
+        headers = cells(line)
+        rows = []
+        i += 2
+        while i < len(lines) and "|" in lines[i]:
+            values = cells(lines[i])
+            if len(values) == len(headers):
+                rows.append(values)
+            i += 1
+        if headers:
+            tables.append((headers, rows))
+    return tables
 
 @app.get("/")
 async def home():
@@ -36,7 +69,7 @@ async def home():
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "ai-workflow-architect", "version": "0.1.0"}
+    return {"status": "ok", "service": "ai-workflow-architect", "version": "0.2.0"}
 
 @app.get("/api/status")
 async def status():
@@ -47,14 +80,17 @@ async def status():
         "dify_base_url": DIFY_BASE_URL,
         "dify_management_verified": False,
         "write_operations_enabled": False,
+        "excel_export_enabled": True,
         "note": "Dify management API/MCP has not yet been verified for this workspace."
     }
 
 @app.post("/api/chat")
 async def chat(body: ChatRequest, request: Request):
     if not DEEPSEEK_API_KEY:
-        raise HTTPException(status_code=503, detail="DeepSeek 尚未配置。请在 Railway 服务变量中设置 DEEPSEEK_API_KEY。")
+        raise HTTPException(status_code=503, detail="DeepSeek 尚未配置。请在 Railway 正式服务变量中设置 DEEPSEEK_API_KEY。")
     safe_messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    # Only plain text user/assistant turns are forwarded. Provider-specific hidden
+    # thinking/signature blocks are never replayed across conversations.
     for item in body.messages[-30:]:
         role = item.get("role")
         content = item.get("content")
@@ -72,15 +108,51 @@ async def chat(body: ChatRequest, request: Request):
             answer = data["choices"][0]["message"]["content"]
             return {"reply": answer, "model": DEEPSEEK_MODEL}
     except httpx.HTTPStatusError as exc:
-        detail = "DeepSeek API 请求失败，请检查 API Key、模型名称和额度。"
-        raise HTTPException(status_code=502, detail=detail) from exc
+        raise HTTPException(status_code=502, detail="DeepSeek API 请求失败，请检查正式服务中的 API Key、模型名称和额度。") from exc
     except (httpx.RequestError, KeyError, IndexError, ValueError) as exc:
         raise HTTPException(status_code=502, detail="模型服务暂时不可用，请稍后重试。") from exc
+
+@app.post("/api/export/excel")
+async def export_excel(body: ExcelExportRequest):
+    tables = extract_markdown_tables(body.content)
+    if not tables:
+        raise HTTPException(status_code=422, detail="这段回答没有可导出的 Markdown 表格。请让 AI 先用表格整理结果，再导出。")
+
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    for index, (headers, rows) in enumerate(tables, start=1):
+        title = f"结果{index}"
+        sheet = workbook.create_sheet(title=title[:31])
+        sheet.append(headers)
+        for row in rows:
+            sheet.append(row)
+        sheet.freeze_panes = "A2"
+        sheet.auto_filter.ref = sheet.dimensions
+        for cell in sheet[1]:
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="2563EB")
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+        for column_cells in sheet.columns:
+            max_len = max((len(str(cell.value or "")) for cell in column_cells), default=10)
+            sheet.column_dimensions[get_column_letter(column_cells[0].column)].width = min(max(max_len + 3, 12), 48)
+        for row in sheet.iter_rows(min_row=2):
+            for cell in row:
+                cell.alignment = Alignment(vertical="top", wrap_text=True)
+
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    filename = re.sub(r"[^A-Za-z0-9_\-\u4e00-\u9fff]", "_", body.filename).strip("_") or "AI_Result"
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}.xlsx"; filename*=UTF-8\'\'{filename}.xlsx'}
+    )
 
 @app.get("/api/dify/connection")
 async def dify_connection():
     if not DIFY_TOKEN:
-        return JSONResponse(status_code=200, content={"connected": False, "message": "Dify Token 尚未配置到安全的 Railway 环境变量。"})
+        return JSONResponse(status_code=200, content={"connected": False, "message": "Dify Token 尚未配置到正式 Railway 服务环境变量。"})
     return {
         "connected": False,
         "message": "Token 已配置，但工作流管理接口尚未完成真实权限验证；为保护现有应用，写操作仍关闭。"
