@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>竞品与1688采购价采集</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main>
+    <h1>竞品与 1688 采购价采集</h1>
+    <form id="form">
+      <label>产品英文名（搜亚马逊、沃尔玛）<input id="nameEn" required placeholder="yoga mat"></label>
+      <label>产品中文名（搜 1688）<input id="nameZh" required placeholder="瑜伽垫"></label>
+      <label class="wide">竞品链接（亚马逊或沃尔玛，每行一个，可留空）<textarea id="links" rows="3"></textarea></label>
+      <label>每个平台搜索几个<input id="count" type="number" min="1" max="20" value="5"></label>
+      <div class="actions">
+        <button id="start">开始采集</button>
+        <button id="stop" type="button" disabled>停止</button>
+        <button id="export" type="button" disabled>导出 Excel (CSV)</button>
+      </div>
+    </form>
+    <p id="status" role="status">使用前请先在本浏览器登录 1688。</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>平台</th><th>图片</th><th>标题</th><th>价格</th><th>评分</th><th>评论数</th><th>重量</th><th>尺寸</th><th>状态</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

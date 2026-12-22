@@ -1,6 +1,8 @@
 import os
 import re
+import zipfile
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -99,6 +101,19 @@ def add_text_sheet(workbook: Workbook, lines: list[str]) -> None:
 @app.get("/")
 async def home():
     return FileResponse("static/index.html")
+
+@app.get("/extension.zip")
+async def extension_zip():
+    output = BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        for file in sorted(Path("extension").iterdir()):
+            archive.write(file, f"competitor-collector/{file.name}")
+    output.seek(0)
+    return StreamingResponse(
+        output,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="competitor-collector.zip"'},
+    )
 
 @app.get("/health")
 async def health():
