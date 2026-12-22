@@ -18,6 +18,7 @@ textarea{width:100%;resize:vertical;min-height:76px;border:0;outline:0;font:inhe
 .actions{display:flex;justify-content:space-between;align-items:center;color:#94a3b8;font-size:12px}
 button{border:0;border-radius:10px;background:#2563eb;color:white;padding:10px 18px;font-weight:600;cursor:pointer}button:disabled{opacity:.5}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.chip{background:#fff;border:1px solid #e2e8f0;color:#475569;border-radius:99px;padding:8px 12px;font-size:12px;cursor:pointer}
+.export-row{display:flex;justify-content:flex-end;margin-top:12px}.export-btn{background:#0f766e;padding:9px 14px;font-size:13px}
 footer{font-size:11px;color:#94a3b8;text-align:center;padding:12px}
 @media(max-width:600px){main{padding:20px 14px}.msg{max-width:95%}}
 </style></head>
@@ -25,20 +26,22 @@ footer{font-size:11px;color:#94a3b8;text-align:center;padding:12px}
 <header><div class="brand">✦ AI Workflow Architect</div><div class="status" id="status">正在检查服务…</div></header>
 <main>
 <h1>你好，我是你的工作流架构师</h1>
-<div class="sub">直接告诉我你想搭建、检查或优化什么。你不需要编程；重要的线上发布会先征求你的确认。</div>
-<div id="messages"><div class="msg assistant">你好！我可以先帮你规划和分析 Dify 工作流。当前版本正在接入 Dify 管理权限，真实修改功能启用前会先验证权限，避免误改线上应用。</div></div>
-<div class="composer"><textarea id="input" placeholder="例如：检查我的 Walmart 市场调研工作流，找出问题并给出修复方案…"></textarea><div class="actions"><span>Enter 发送 · Shift+Enter 换行</span><button id="send">发送</button></div></div>
+<div class="sub">直接告诉我你想搭建、检查或优化什么。AI 输出表格后，可以一键导出 Excel；重要的线上发布会先征求你的确认。</div>
+<div id="messages"><div class="msg assistant">你好！我可以帮你整理工作流分析结果。需要导出时，告诉我“请用表格整理”，然后点击 Excel 导出即可。</div></div>
+<div class="composer"><textarea id="input" placeholder="例如：检查我的 Walmart 市场调研工作流，并用表格整理问题和修复建议…"></textarea><div class="actions"><span>Enter 发送 · Shift+Enter 换行</span><button id="send">发送</button></div></div>
+<div class="export-row"><button id="export" class="export-btn" disabled>导出最近回答为 Excel</button></div>
 <div class="chips">
-<button class="chip" data-prompt="帮我规划如何检查 Walmart 市场调研工作流。">检查工作流</button>
-<button class="chip" data-prompt="帮我设计一个 Walmart 竞品价格监控工作流。">设计新工作流</button>
-<button class="chip" data-prompt="解释怎样安全地把工作流中的模型切换成 DeepSeek。">接入 DeepSeek</button>
+<button class="chip" data-prompt="帮我规划如何检查 Walmart 市场调研工作流，并用表格整理检查项目。">检查工作流</button>
+<button class="chip" data-prompt="帮我设计一个 Walmart 竞品价格监控工作流，并用表格列出节点和用途。">设计新工作流</button>
+<button class="chip" data-prompt="解释怎样安全地把工作流中的模型切换成 DeepSeek，并用表格整理步骤。">接入 DeepSeek</button>
 </div>
-</main><footer>AI Workflow Architect · 生产发布需要明确确认 · 请勿在聊天中发送密钥</footer>
+</main><footer>AI Workflow Architect · Excel 导出支持 Markdown 表格 · 请勿在聊天中发送密钥</footer>
 <script>
-const messagesEl=document.getElementById('messages'),input=document.getElementById('input'),send=document.getElementById('send');
-const history=[];
+const messagesEl=document.getElementById('messages'),input=document.getElementById('input'),send=document.getElementById('send'),exportBtn=document.getElementById('export');
+const history=[];let latestAnswer='';
 function add(role,text){const d=document.createElement('div');d.className='msg '+(role==='user'?'user':'assistant');d.textContent=text;messagesEl.appendChild(d);messagesEl.scrollTop=messagesEl.scrollHeight}
-async function submit(text){text=(text||input.value).trim();if(!text||send.disabled)return;input.value='';add('user',text);history.push({role:'user',content:text});send.disabled=true;send.textContent='思考中…';try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:history})});const data=await r.json();if(!r.ok)throw new Error(data.detail||'请求失败');history.push({role:'assistant',content:data.reply});add('assistant',data.reply)}catch(e){add('assistant','暂时无法完成请求：'+e.message)}finally{send.disabled=false;send.textContent='发送';input.focus()}}
-send.addEventListener('click',()=>submit());input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submit()}});document.querySelectorAll('.chip').forEach(b=>b.addEventListener('click',()=>submit(b.dataset.prompt)));
+async function submit(text){text=(text||input.value).trim();if(!text||send.disabled)return;input.value='';add('user',text);history.push({role:'user',content:text});send.disabled=true;send.textContent='思考中…';try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:history})});const data=await r.json();if(!r.ok)throw new Error(data.detail||'请求失败');history.push({role:'assistant',content:data.reply});latestAnswer=data.reply;exportBtn.disabled=false;add('assistant',data.reply)}catch(e){add('assistant','暂时无法完成请求：'+e.message)}finally{send.disabled=false;send.textContent='发送';input.focus()}}
+async function exportLatest(){if(!latestAnswer)return;exportBtn.disabled=true;exportBtn.textContent='正在生成…';try{const r=await fetch('/api/export/excel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content:latestAnswer,filename:'AI_Workflow_Architect_Result'})});if(!r.ok){const data=await r.json();throw new Error(data.detail||'导出失败')}const blob=await r.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='AI_Workflow_Architect_Result.xlsx';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url)}catch(e){add('assistant','Excel 导出失败：'+e.message)}finally{exportBtn.disabled=false;exportBtn.textContent='导出最近回答为 Excel'}}
+send.addEventListener('click',()=>submit());exportBtn.addEventListener('click',exportLatest);input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submit()}});document.querySelectorAll('.chip').forEach(b=>b.addEventListener('click',()=>submit(b.dataset.prompt)));
 fetch('/api/status').then(r=>r.json()).then(s=>{document.getElementById('status').textContent=s.deepseek_configured?'服务在线 · DeepSeek 已配置':'服务在线 · 等待模型配置'}).catch(()=>document.getElementById('status').textContent='服务状态未知');
 </script></body></html>
