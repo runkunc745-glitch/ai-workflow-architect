@@ -106,8 +106,8 @@ async function collect(platform, url, source) {
   $("status").textContent = `正在读取 ${LABEL[platform]}：${url}`;
   try {
     const data = await visit(url, `${platform}Product`, (d) => d?.title && d.price);
-    const missing = [["价格", data.price], ["重量", data.weight], ["尺寸", data.dimensions]].filter(([, v]) => !v).map(([k]) => k);
     if (!data?.title) throw new Error("页面没有显示商品信息，请点链接查看");
+    const missing = [["价格", data.price], ["重量", data.weight], ["尺寸", data.dimensions]].filter(([, v]) => !v).map(([k]) => k);
     addRow({ platform: LABEL[platform], url, ...data, note: `${source}${missing.length ? `；页面未提供${missing.join("、")}` : ""}` });
   } catch (error) {
     addRow({ platform: LABEL[platform], url, note: `读取失败：${error.message}` });

@@ -46,7 +46,7 @@ window.__collector = (() => {
 
   function walmartProduct() {
     let data = {};
-    try { data = JSON.parse(document.querySelector("#__NEXT_DATA__").textContent).props.pageProps.initialData.data; } catch {}
+    try { data = JSON.parse(document.querySelector("#__NEXT_DATA__").textContent).props.pageProps.initialData.data ?? {}; } catch {}
     const p = data.product ?? {};
     const specs = data.idml?.specifications ?? [];
     const find = (re) => clean(specs.find((s) => re.test(s.name))?.value);
@@ -56,10 +56,14 @@ window.__collector = (() => {
       rating: String(p.averageRating ?? ""),
       reviews: String(p.numberOfReviews ?? ""),
       weight: find(/weight/i),
-      dimensions: find(/dimensions/i),
+      // Some Walmart sellers fill in 1 x 1 x 1 as a placeholder.
+      dimensions: find(/dimensions/i).replace(/^1(\.0)?( in)? x 1(\.0)?( in)? x 1(\.0)?( in)?$/i, ""),
       image: p.imageInfo?.thumbnailUrl ?? "",
     };
   }
+
+  // A protocol-relative or relative address would break once shown on the extension's own page.
+  const absolute = (src) => (src ? new URL(src, location.href).href : "");
 
   function alibabaSearch() {
     const ids = [];
@@ -131,7 +135,9 @@ window.__collector = (() => {
       price: tiers.join(" / ") || (found.price ? `¥${found.price}` : ""),
       weight,
       dimensions: sizes.slice(0, 4).join("；") || prop(/尺寸|规格|长宽高/),
-      image: found.image,
+      image: absolute(found.image
+        || document.querySelector('meta[property="og:image"]')?.content
+        || document.querySelector('img[src*="alicdn.com/img/ibank"]')?.getAttribute("src")),
     };
   }
 
