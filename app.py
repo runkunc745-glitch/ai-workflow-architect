@@ -73,9 +73,21 @@ def plain_text(value: str) -> str:
     value = re.sub(r"<br\s*/?>", "\n", value)
     return re.sub(r"\*\*(.+?)\*\*", r"\1", value)
 
+MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\((https?://[^\s)]+)\)")
+
 def write_row(sheet, values: list[str]) -> None:
-    sheet.append([plain_text(value) for value in values])
-    for cell in sheet[sheet.max_row]:
+    values = [plain_text(value) for value in values]
+    # A cell can hold one hyperlink: link it when it has exactly one URL, and keep every URL readable otherwise.
+    links = []
+    for i, value in enumerate(values):
+        found = MARKDOWN_LINK.findall(value) or re.findall(r"()(https?://[A-Za-z0-9\-._~:/?#@!$&*+=%]+)", value)
+        values[i] = MARKDOWN_LINK.sub(r"\1 \2", value)
+        links.append(found[0][1] if len(found) == 1 else None)
+    sheet.append(values)
+    for cell, link in zip(sheet[sheet.max_row], links):
+        if link:
+            cell.hyperlink = link
+            cell.style = "Hyperlink"
         # Model output is data: a leading "=" must never become a live formula.
         if cell.data_type == "f":
             cell.data_type = "s"
