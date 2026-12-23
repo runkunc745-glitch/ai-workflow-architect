@@ -1,0 +1,19 @@
+body { margin: 0; font: 14px/1.5 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f5f7fa; color: #172033; }
+main { max-width: 1200px; margin: 0 auto; padding: 24px; }
+h1 { font-size: 22px; }
+form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; background: #fff; padding: 16px; border-radius: 10px; }
+label { display: grid; gap: 4px; font-weight: 600; }
+.wide { grid-column: 1 / -1; }
+input, textarea { font: inherit; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; }
+.actions { display: flex; gap: 8px; align-items: end; }
+button { font: inherit; padding: 8px 16px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; }
+button:disabled { opacity: .4; cursor: default; }
+#status { font-weight: 600; }
+.scroll { overflow-x: auto; background: #fff; border-radius: 10px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid #e2e8f0; padding: 8px; text-align: left; vertical-align: top; }
+th { white-space: nowrap; }
+td:nth-child(3) { min-width: 260px; }
+td img { width: 56px; height: 56px; object-fit: contain; }
+td:nth-child(8) { min-width: 140px; max-width: 220px; overflow-wrap: anywhere; }
+.scroll td:last-child { min-width: 120px; }

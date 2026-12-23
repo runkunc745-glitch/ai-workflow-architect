@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "竞品与1688采购价采集",
+  "version": "0.2.0",
+  "description": "填产品名和竞品链接，自动收集亚马逊、沃尔玛竞品与 1688 采购价、重量、尺寸。",
+  "permissions": ["scripting", "tabs"],
+  "host_permissions": [
+    "https://www.amazon.com/*",
+    "https://www.walmart.com/*",
+    "https://*.1688.com/*",
+    "https://login.taobao.com/*"
+  ],
+  "action": { "default_title": "打开采集页面" },
+  "background": { "service_worker": "background.js" }
+}
